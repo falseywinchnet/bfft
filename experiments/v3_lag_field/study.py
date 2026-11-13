@@ -53,6 +53,16 @@ def kmeans(points, k, seed=0, rounds=40):
     return assign
 
 
+def emeans(points, k, seed=0):
+    """E-means (Faiss contrib, arXiv 2611.09501): mini-batch k-means with decaying
+    sums and counts and revival of dead clusters, at its own default recipe."""
+    from faiss.contrib.e_means import NumpyEmeans
+    model = NumpyEmeans(points.shape[1], k, seed=seed)
+    model.train(np.ascontiguousarray(points, dtype=np.float32))
+    assign = model.assign(np.ascontiguousarray(points, dtype=np.float32))
+    return np.asarray(assign[1] if isinstance(assign, tuple) else assign).ravel().astype(np.int64)
+
+
 def vote(labels, k, window):
     counts = np.stack([lag_field.box((labels == j).astype(np.float64), window) for j in range(k)])
     return np.argmax(counts, axis=0)
@@ -91,7 +101,12 @@ def cut_both(field, k, window):
         if best is None or cost < best[0]:
             best = (cost, a)
     clustered = vote(best[1].reshape(field.shape[1:]), k, window)
-    return merged, clustered
+    try:
+        single = vote(emeans(points, k).reshape(field.shape[1:]), k, window)   # one start, no choosing
+        lloyd = vote(kmeans(points, k, 0).reshape(field.shape[1:]), k, window)
+    except ImportError:
+        single = lloyd = clustered
+    return merged, clustered, single, lloyd
 
 
 def main() -> int:
@@ -108,15 +123,15 @@ def main() -> int:
              "two scales": gallery._seg_frequency, "two directions": gallery._seg_orientation}
     tiles = []
     for window in (int(w) for w in args.windows.split(",")):
-        print("window %d: leakage at the true number of regions (merge | k-means)" % window)
+        print("window %d: leakage at the true number of regions (merge | k-means best of 4 | e-means, one start | k-means, one start)" % window)
         for name, loader in cases.items():
             image, truth = loader(args.side)
             grey = np.asarray(image, dtype=np.float64) / 255.0
             k = int(truth.max()) + 1
             row = "  %-24s" % name
             for key, field in measurements(grey, window).items():
-                merged, clustered = cut_both(field, k, window)
-                row += "  %s %.3f | %.3f" % (key, leak(merged, truth), leak(clustered, truth))
+                merged, clustered, single, lloyd = cut_both(field, k, window)
+                row += "  %s %.3f | %.3f | %.3f | %.3f" % (key, leak(merged, truth), leak(clustered, truth), leak(single, truth), leak(lloyd, truth))
                 if args.picture and key == "lags 1,2,4" and window == 25:
                     tiles.append(np.concatenate([grey, field[0] / np.pi, field[9] / np.pi, merged / max(k - 1, 1), clustered / max(k - 1, 1)], axis=1))
             print(row)

@@ -59,3 +59,54 @@ boundary, and k-means with a majority vote.
 Not done: putting the field into v3 (as a term in the compound quotient's
 region distance, or as a channel of the seam evidence in
 `conv_seam_segmenting`), natural images, and a cut that is stable.
+
+## E-means for the cut
+
+`study.py` also cuts with E-means (Faiss contrib `NumpyEmeans`, default
+recipe, one start) beside k-means from one start. They give the same
+regions on every case and window to within 0.001 leakage, except four
+quadrants with lags 1,2,4 at window 25, where E-means and one-start k-means
+both give 0.206 and the tightest of four k-means starts gives 0.312. With 2
+to 4 centres and 65 536 points there is no bad local minimum for E-means to
+escape; the lower-cost clustering is the worse segmentation. The cut's
+weakness is that the clustering cost has no notion of where a pixel is, not
+how well the cost is minimised.
+
+## Wired into v3's compound quotient
+
+`compound_with_lag.py` adds the squared difference of two leaves' mean lag
+angles to the compound barrier (measured on v3's texture residual, scaled
+down where a leaf has little texture energy), and cuts v3's unchanged graph.
+
+    python -m experiments.v3_lag_field.compound_with_lag --v3-root /path/to/full/tree
+
+Leakage, weight of the lag term 0 (v3 as it is), 1, 4, 16:
+
+| case | at v3's count | true count, whole-boundary cut |
+|---|---|---|
+| two scales | 0.0063, 0.0051, 0.0046, 0.0032 | 0.499, 0.499, 0.499, 0.499 |
+| two directions | 0.0400, 0.0199, 0.0202, 0.0172 | 0.246, 0.032, 0.246, 0.246 |
+| curve (brick, grass) | 0.0064, 0.0206, 0.0153, 0.0227 | 0.464 at every weight |
+| quadrants | 0.0202, 0.0416, 0.0317, 0.0340 | 0.745, 0.541, 0.541, 0.545 |
+| shapes | 0.0879, 0.0017, 0.0034, 0.0351 | 0.090, 0.090, 0.151, 0.273 |
+| shapes, noise 0.02 | 0.0014, 0.0016, 0.0895, 0.1688 | 0.002, 0.262, 0.273, 0.273 |
+| shapes, blur 1 | 0.0106, 0.0940, 0.0804, 0.1105 | 0.092, 0.273, 0.270, 0.270 |
+| same lightness | 0.0076, 0.0269, 0.0269, 0.0262 | 0.002, 0.253, 0.253, 0.253 |
+
+- v3's own cut (`_adaptive_labels_at_count`) at the true count leaves one
+  region and specks on every image, whatever the barrier: leakage is that of
+  a single region. Its count control, not its evidence, stops it there.
+- Cutting v3's unchanged graph by whole boundaries instead (weight 0) gets
+  two of the four step-bounded images right at five regions (0.002).
+- The lag term in the barrier helps the scale and direction truths at v3's
+  count and hurts photographed textures and most step-bounded images. No
+  weight is good everywhere.
+- At the true count the texture truths stay unsolved through this graph,
+  though the field alone cuts them (table above: 0.4% to 5%). The compound
+  leaves on a textured image are tens of thousands of amplitude specks
+  (23 222 on brick/grass); a windowed measurement cannot be put back
+  together from pairwise distances between specks.
+
+So the compound barrier is the wrong place for it. The field would have to
+act before the leaves exist: in the texture population or as its own layer
+of texture regions that the quotient then respects.
